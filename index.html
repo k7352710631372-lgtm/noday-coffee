@@ -155,7 +155,7 @@
       </div>
     </div>
 
-    <!-- 修正頂部切字與背景遮擋的分類導覽列 -->
+    <!-- 分類導覽列（自動換行、動態變色） -->
     <div id="category-tabs" class="flex flex-wrap gap-1.5 py-2.5 px-1 -mx-1 sticky top-[72px] bg-gray-50/95 backdrop-blur-md z-20 border-b border-gray-200/80 shadow-sm"></div>
     
     <div id="menu-container" class="space-y-6 pt-1">
@@ -190,7 +190,7 @@
     </div>
   </div>
 
-  <!-- 飲品客製與加購彈跳視窗（含專屬口味記憶） -->
+  <!-- 飲品客製與加購彈跳視窗（含專屬口味記憶 + 必選風味驗證） -->
   <div id="customize-modal" class="fixed inset-0 bg-black/60 hidden z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 space-y-3.5 max-h-[90vh] overflow-y-auto shadow-2xl">
       <div class="flex justify-between items-start border-b pb-2.5">
@@ -868,7 +868,6 @@
       }
     };
 
-    // 手指上下滑動瀏覽時，自動將對應分類按鈕變成深藍色
     window.addEventListener('scroll', () => {
       if (isManualScrolling || currentPourOverFilter !== 'all') return;
       const headerH = document.getElementById('main-header')?.offsetHeight || 72;
@@ -889,7 +888,7 @@
       }
     }, { passive: true });
 
-    // ==================== 7. 熟客「我的專屬口味」記憶功能 ====================
+    // ==================== 7. 熟客「我的專屬口味」記憶功能 ＆ 必選項目分離 ====================
     function refreshTasteMemoryBar() {
       const savedRaw = localStorage.getItem('noday_fav_taste');
       const labelEl = document.getElementById('saved-taste-label');
@@ -943,22 +942,42 @@
       } catch (e) {}
     };
 
-    function getActiveAddonsList(item) {
+    // 將加購項拆分為「必選單選區」與「一般可複選加購區」
+    function getSplitAddons(item) {
       const opts = item.options || {};
-      const list = [];
+      const requiredList = [];
+      const optionalList = [];
+
       if (opts.addonShot !== undefined) {
-        if (opts.addonShot) list.push({ name: '加一份濃縮', price: Number(opts.priceAddonShot || 0) });
-        if (opts.addonOat) list.push({ name: '更換燕麥奶', price: Number(opts.priceAddonOat || 0) });
-        if (opts.addonCocoa) list.push({ name: '可可粉', price: Number(opts.priceAddonCocoa || 0) });
-        if (opts.addonBrownSugar) list.push({ name: '黑糖粉', price: Number(opts.priceAddonBrownSugar || 0) });
-        if (opts.addonCinnamon) list.push({ name: '肉桂粉', price: Number(opts.priceAddonCinnamon || 0) });
+        if (opts.addonShot) optionalList.push({ name: '加一份濃縮', price: Number(opts.priceAddonShot || 0) });
+        if (opts.addonOat) optionalList.push({ name: '更換燕麥奶', price: Number(opts.priceAddonOat || 0) });
+        if (opts.addonCocoa) optionalList.push({ name: '可可粉', price: Number(opts.priceAddonCocoa || 0) });
+        if (opts.addonBrownSugar) optionalList.push({ name: '黑糖粉', price: Number(opts.priceAddonBrownSugar || 0) });
+        if (opts.addonCinnamon) optionalList.push({ name: '肉桂粉', price: Number(opts.priceAddonCinnamon || 0) });
         if (Array.isArray(opts.extraAddons)) {
           opts.extraAddons.forEach(a => {
-            if (a.enabled && a.name) list.push({ name: a.name, price: Number(a.price || 0) });
+            if (!a.enabled || !a.name) return;
+            const isReq = a.required === true || a.name.includes('[必選]') || a.name.startsWith('必選:');
+            const cleanName = a.name.replace(/^(\[必選\]|必選[:：])\s*/i, '').trim();
+            if (isReq) {
+              requiredList.push({ name: cleanName, price: Number(a.price || 0) });
+            } else {
+              optionalList.push({ name: a.name, price: Number(a.price || 0) });
+            }
           });
         }
       }
-      return list;
+
+      // 濃情拿鐵內建酒類必選防呆（若後台尚未自行設定 [必選] 項目時自動補上）
+      if (item.name && item.name.includes('濃情拿鐵') && requiredList.length === 0) {
+        requiredList.push(
+          { name: '威士忌', price: 0 },
+          { name: '貝里斯奶酒', price: 0 },
+          { name: '君度橙酒', price: 0 }
+        );
+      }
+
+      return { requiredList, optionalList };
     }
 
     window.toggleIceLevelBox = function() {
@@ -982,7 +1001,30 @@
       refreshTasteMemoryBar();
 
       const opts = activeItem.options || {};
+      const { requiredList, optionalList } = getSplitAddons(activeItem);
       let html = '';
+
+      // 強制必選風味/項目區（預設不勾選，強迫客人點選）
+      if (requiredList.length > 0) {
+        html += `
+          <div class="bg-red-50/70 border-2 border-red-300 rounded-xl p-3 space-y-2">
+            <label class="font-extrabold text-red-700 block">
+              ⚠️ 請選擇專屬風味 / 項目 <span class="bg-red-600 text-white text-[10px] px-1.5 py-0.5 rounded ml-1">必選</span>
+            </label>
+            <div class="grid grid-cols-2 gap-2">
+              ${requiredList.map(r => `
+                <label class="cursor-pointer">
+                  <input type="radio" name="opt-required-addon" value="${r.name}" data-price="${r.price}" class="peer hidden" onchange="updateModalPrice()">
+                  <div class="border border-red-200 bg-white rounded-xl p-2.5 text-center font-extrabold text-[11px] text-gray-800 peer-checked:bg-red-600 peer-checked:text-white peer-checked:border-red-600 transition">
+                    ${r.name}${r.price > 0 ? ` (+NT$${r.price})` : ''}
+                  </div>
+                </label>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
       const temps = [];
       if (opts.ice) temps.push('冰');
       if (opts.hot) temps.push('熱');
@@ -1007,9 +1049,8 @@
       if (sugars.length > 0) {
         html += `<div><label class="font-extrabold text-gray-700 block mb-1.5">🍯 甜度選擇 (必選)：</label><div class="grid grid-cols-2 gap-2">${sugars.map((s, idx) => `<label class="cursor-pointer"><input type="radio" name="opt-sugar" value="${s.name}" data-price="${s.price}" ${idx === 0 ? 'checked' : ''} class="peer hidden" onchange="updateModalPrice()"><div class="border rounded-xl p-2.5 text-center font-bold text-[11px] peer-checked:bg-[#213c64] peer-checked:text-white peer-checked:border-[#213c64] transition">${s.name} ${s.price > 0 ? `(+NT$${s.price})` : ''}</div></label>`).join('')}</div></div>`;
       }
-      const addonsList = getActiveAddonsList(activeItem);
-      if (addonsList.length > 0) {
-        html += `<div><label class="font-extrabold text-[#213c64] block mb-1.5">🎁 加購區 (可複選)：</label><div class="space-y-2">${addonsList.map(addon => `<label class="flex items-center justify-between border rounded-xl p-3 cursor-pointer bg-amber-50/40 hover:bg-amber-50 transition"><span class="font-bold text-gray-800">${addon.name} ${addon.price > 0 ? `<span class="text-amber-700">(+NT$${addon.price})</span>` : ''}</span><input type="checkbox" name="custom-rule-option" data-price="${addon.price}" value="${addon.name}${addon.price > 0 ? ` (+NT$${addon.price})` : ''}" class="w-4 h-4 accent-[#213c64] custom-addon-checkbox" onchange="updateModalPrice()"></label>`).join('')}</div></div>`;
+      if (optionalList.length > 0) {
+        html += `<div><label class="font-extrabold text-[#213c64] block mb-1.5">🎁 加購區 (可複選)：</label><div class="space-y-2">${optionalList.map(addon => `<label class="flex items-center justify-between border rounded-xl p-3 cursor-pointer bg-amber-50/40 hover:bg-amber-50 transition"><span class="font-bold text-gray-800">${addon.name} ${addon.price > 0 ? `<span class="text-amber-700">(+NT$${addon.price})</span>` : ''}</span><input type="checkbox" name="custom-rule-option" data-price="${addon.price}" value="${addon.name}${addon.price > 0 ? ` (+NT$${addon.price})` : ''}" class="w-4 h-4 accent-[#213c64] custom-addon-checkbox" onchange="updateModalPrice()"></label>`).join('')}</div></div>`;
       }
       document.getElementById('modal-options-container').innerHTML = html;
       toggleIceLevelBox();
@@ -1020,6 +1061,8 @@
     window.updateModalPrice = function() {
       if (!activeItem) return;
       let base = activeItem.price;
+      const reqEl = document.querySelector('input[name="opt-required-addon"]:checked');
+      if (reqEl) base += Number(reqEl.getAttribute('data-price') || 0);
       const beanEl = document.querySelector('input[name="opt-bean"]:checked');
       if (beanEl) base += Number(beanEl.getAttribute('data-price') || 0);
       const sugarEl = document.querySelector('input[name="opt-sugar"]:checked');
@@ -1055,8 +1098,27 @@
         closeModal();
         return;
       }
+
+      // 驗證必選項目是否有勾選
+      const reqRadios = document.querySelectorAll('input[name="opt-required-addon"]');
+      if (reqRadios.length > 0) {
+        const checkedReq = document.querySelector('input[name="opt-required-addon"]:checked');
+        if (!checkedReq) {
+          alert("⚠️ 請先選擇必選的風味／項目，再加入購物車喔！");
+          return;
+        }
+      }
+
       const modifiers = [];
       let finalUnitPrice = activeItem.price;
+
+      const reqEl = document.querySelector('input[name="opt-required-addon"]:checked');
+      if (reqEl) {
+        const p = Number(reqEl.getAttribute('data-price') || 0);
+        modifiers.push(p > 0 ? `${reqEl.value}(+$${p})` : reqEl.value);
+        finalUnitPrice += p;
+      }
+
       const tempEl = document.querySelector('input[name="opt-temp"]:checked');
       if (tempEl) {
         modifiers.push(tempEl.value);
